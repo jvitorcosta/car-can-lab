@@ -45,9 +45,10 @@ def allowed(cmd):
 def parse_frame(line, ext=False):
     """(id, data) for a monitor line (ATH1 ATS0: "1A6000400") or with spaces; None for anything else.
 
-    ext: a 29-bit bus (ELM protocols 7 and 9), whose IDs are 8 hex digits ("18DAF110 03 41 0C")."""
+    ext: a 29-bit bus (ELM protocols 7 and 9), whose IDs are 8 hex digits ("18DAF110 03 41 0C"). Such a
+    bus can still carry 11-bit frames; the length tells them apart (3 + 2k digits against 8 + 2k)."""
     digits = line.replace(" ", "")
-    width, top = (8, 0x1FFFFFFF) if ext else (3, 0x7FF)
+    width, top = (8, 0x1FFFFFFF) if ext and len(digits) % 2 == 0 else (3, 0x7FF)
     if len(digits) < width or len(digits) > width + 16 or (len(digits) - width) % 2 or not _FRAME.fullmatch(digits):
         return None
     cid = int(digits[:width], 16)

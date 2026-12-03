@@ -424,7 +424,9 @@ def test_ble_helpers():
     ("18 DA F1 10 03 41", (0x18DAF110, bytes([3, 0x41]))),
     ("18DAF110", (0x18DAF110, b"")),
     ("18DAF110AABBCCDDEEFF0011", (0x18DAF110, bytes.fromhex("AABBCCDDEEFF0011"))),
-    ("1A6000400", None),                    # an 11-bit line on a 29-bit bus: odd length
+    ("1A6000400", (0x1A6, bytes([0, 4, 0]))),  # an 11-bit frame on a 29-bit bus: odd length, still heard
+    ("7E8 03 41", (0x7E8, bytes([3, 0x41]))),
+    ("FFF00", None),                        # odd length but over 11 bits
     ("3FFFFFFF00", None),                   # over 29 bits
     ("18DAF110AABBCCDDEEFF001122", None),   # more than 8 data bytes
     ("SEARCHING...", None),

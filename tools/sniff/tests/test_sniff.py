@@ -1,6 +1,8 @@
 """Tests for the recording reader, the ICSim converter and the analyzer (spec 2026-10-27, "The PC script")."""
 import os
 
+import pytest
+
 from tools.sniff import analyze, candump2rec, recording
 
 DATA = os.path.join(os.path.dirname(__file__), "data")
@@ -118,7 +120,6 @@ def test_candump_converts_and_reads_back(tmp_path):
         "(1698400000.123456) vcan0 244#0000000123",
         "(1698400000.223456) vcan0 244#0000000123",   # same data: no line
         "(1698400000.323456) vcan0 244#0000000124",
-        "(1698400000.400000) vcan0 18DAF110#0102",    # extended ID: not 11-bit, skipped
         "(1698400001.123456) vcan0 19B#00000E000000",
         "garbage",
     ])
@@ -164,3 +165,20 @@ def test_suspects_with_a_slow_cycle(tmp_path):
         assert (s[0].id, s[0].byte, s[0].old, s[0].new) == (0x191, 2, old, new)
     assert (0x191, 2) not in analyze.noisy(rec)
     assert (0x158, 1) in analyze.noisy(rec)
+
+
+def test_candump_keeps_29_bit_ids(tmp_path):
+    out = candump2rec.convert([
+        "(1698400000.000000) vcan0 18DAF110#0102",
+        "(1698400000.100000) vcan0 18DAF110#0102",
+        "(1698400000.200000) vcan0 18DAF110#0103",
+        "(1698400000.300000) vcan0 3FFFFFFF#00",      # over 29 bits: skipped
+    ])
+    assert out[1:] == ["F 0 18DAF110 01 02", "F 200 18DAF110 01 03"]
+    rec = _rec(tmp_path, out)
+    assert rec.ext and rec.frames[0][1] == 0x18DAF110 and rec.skipped == 0
+
+
+@pytest.mark.parametrize("line", ["F 0 1A 01", "F 0 18DAF11 01", "F 0 3FFFFFFF 01", "F 0 18DAF1100 01"])
+def test_bad_ids_are_skipped(tmp_path, line):
+    assert _rec(tmp_path, [line]).skipped == 1

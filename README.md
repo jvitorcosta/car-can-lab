@@ -38,7 +38,8 @@ rpm (12 readings) tracks best:
 
 ## What you need
 
-A car with **11-bit CAN** on its OBD port, which covers most cars from about 2008 on, and one of
+A car with **CAN** on its OBD port (11-bit IDs, or 29-bit on the laptop route), which covers most cars
+from about 2008 on, and one of
 these:
 
 | Route | Hardware | Good for |
@@ -76,11 +77,12 @@ and `q` then Enter to stop. [docs/sessions.md](docs/sessions.md) walks through a
 Nothing in it is specific to one car. It was built on a Honda City, hunting the gear and the fuel
 level, and these adapt by themselves:
 
-- **Protocol and speed:** the adapter finds them. 500 and 250 kbit/s, 11-bit, both work.
+- **Protocol and speed:** the adapter finds them. 500 and 250 kbit/s, 11-bit and, from a laptop,
+  29-bit IDs (the Honda City uses 29-bit). Try it with no car: `python -m tools.sniff.sniffer --simulate --ext`.
 - **Coolant reading:** PID 05 when your car lists it, otherwise PID 67.
 - **Adapter:** anything that answers `ATCSM1` with `OK`.
 
-**Not covered:** 29-bit CAN is refused with a message, and cars with a gateway at the OBD port pass
+**Not covered:** 29-bit CAN on the ESP32 board (it says so by name; use a laptop), and cars with a gateway at the OBD port pass
 only diagnostic replies, so you'd see `NOTHING HEARD`. Many newer cars do this; older ones are the
 better bet.
 
@@ -111,7 +113,7 @@ recording.
 ## How it covers the bus
 
 A busy 500 kbit/s bus carries about a thousand frames a second, more than `ATMA` can push over
-BLE or a slow serial link. So the tools **sweep** the 11-bit ID space in windows, using the ELM's receive filter
+BLE or a slow serial link. So the tools **sweep** the ID space (11-bit, or 29-bit) in windows, using the ELM's receive filter
 (`ATCF`/`ATCM`) and dwelling 1.5 s in each window. A window that overflows (`BUFFER FULL`) is
 split in two. **REC** freezes the set of IDs heard so far and cycles only through those, in small
 windows. The header shows how long one cycle takes (`CYCLE 4 s`), and the recording logs which

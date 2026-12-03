@@ -5,7 +5,7 @@
 
 Lines like "(1698400000.123456) vcan0 244#0000000123" become "F <ms> 244 00 00 00 01 23", ms from
 the first frame, written on an ID's first sighting and each change (as the deck logs them).
-Extended (29-bit) IDs and remote frames are left out: the deck only sees 11-bit IDs.
+Extended (29-bit) IDs keep their 8 digits; remote frames are left out.
 """
 import re
 import sys
@@ -23,7 +23,8 @@ def convert(lines):
         if not m:
             continue
         ts, ident, data = float(m.group(1)), m.group(2), m.group(3)
-        if len(ident) > 3 or int(ident, 16) > 0x7FF or len(data) % 2 or len(data) > 16:
+        ext = len(ident) == 8
+        if len(ident) not in (3, 8) or int(ident, 16) > (0x1FFFFFFF if ext else 0x7FF) or len(data) % 2 or len(data) > 16:
             continue
         if t0 is None:
             t0 = ts
@@ -35,7 +36,7 @@ def convert(lines):
             continue
         last[cid] = payload
         ms = int(round((ts - t0) * 1000))
-        out.append(" ".join([f"F {ms} {cid:03X}"] + [f"{b:02X}" for b in payload]))
+        out.append(" ".join([f"F {ms} {cid:08X}" if ext else f"F {ms} {cid:03X}"] + [f"{b:02X}" for b in payload]))
     return out
 
 

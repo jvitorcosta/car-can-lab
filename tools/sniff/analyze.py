@@ -16,7 +16,7 @@ import math
 import sys
 from dataclasses import dataclass
 
-from tools.sniff import recording
+from tools.sniff import elm, recording
 
 
 @dataclass
@@ -191,19 +191,21 @@ def report(rec, top=5):
                  f"{len(rec.frames)} frame lines, {len({c for _, c, _ in rec.frames})} IDs, "
                  f"{len(rec.marks)} marks, {rec.skipped} lines skipped")
     noise = sorted(noisy(rec))
-    lines.append(f"noisy (left out): {', '.join(f'{c:03X} byte {i}' for c, i in noise) or 'none'}")
+    def ident(c):
+        return elm.id_text(c, rec.ext)
+    lines.append(f"noisy (left out): {', '.join(f'{ident(c)} byte {i}' for c, i in noise) or 'none'}")
     for ms, n in rec.marks:
         lines.append(f"MARK {n} at {ms / 1000:.1f} s:")
         s = suspects(rec, n)[:top]
         if not s:
             lines.append("  nothing changed")
         for x in s:
-            lines.append(f"  {x.id:03X} byte {x.byte}  {_hex(x.old)} -> {_hex(x.new)}  score {x.score}")
+            lines.append(f"  {ident(x.id)} byte {x.byte}  {_hex(x.old)} -> {_hex(x.new)}  score {x.score}")
     for name in sorted(rec.obd):
         lines.append(f"{name} ({len(rec.obd[name])} readings) tracks best:")
         for x in track(rec, name)[:top]:
             what = f"byte {x.start_byte}" if x.width == 1 else f"bytes {x.start_byte}-{x.start_byte + 1} {x.order}"
-            lines.append(f"  {x.id:03X} {what}  corr {x.corr:+.3f}")
+            lines.append(f"  {ident(x.id)} {what}  corr {x.corr:+.3f}")
     return "\n".join(lines)
 
 

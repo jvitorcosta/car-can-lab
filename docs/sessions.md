@@ -59,7 +59,8 @@ can go in [a DBC file](../dbc/README.md).
 
 - `ADAPTER NOT FOUND`: is the adapter in the port, and is the phone's Bluetooth off?
 - `ENGINE OFF?`: the car doesn't answer OBD. Start the engine. The board retries every 5 s.
-- `29-BIT CAN: NOT SUPPORTED`: this car's bus uses long IDs, which the tools can't filter yet.
+- `29-BIT CAN: NOT SUPPORTED`: this car's bus uses long IDs, which the board can't filter yet. The
+  laptop tools can: run `python -m tools.sniff.sniffer` instead.
 - `NOTHING HEARD`: the adapter monitors but nothing comes through. The OBD port may sit behind a
   gateway that only passes diagnostic replies. The next step would be diagnostic queries, which
   need a separate design.

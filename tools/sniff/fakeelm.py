@@ -10,6 +10,8 @@ import time
 GEARS = {"P": 0x01, "R": 0x02, "N": 0x04, "D": 0x08}
 ID_RPM, ID_GEAR, ID_COUNTER, ID_STATIC = 0x0C8, 0x1A0, 0x158, 0x300
 PERIOD_S = {ID_RPM: 0.02, ID_GEAR: 0.05, ID_COUNTER: 0.02, ID_STATIC: 0.5}
+# The same signals on a 29-bit car (ext=True), as a Honda-like bus would carry them.
+EXT_IDS = {ID_RPM: 0x0CF004C8, ID_GEAR: 0x18F005A0, ID_COUNTER: 0x18FEF158, ID_STATIC: 0x18FEE300}
 
 
 class FakeCar:
@@ -34,8 +36,10 @@ class FakeElm:
     BUFFER = 24         # frames it holds for a link this slow before BUFFER FULL
     LINK_FPS = 200      # what the link carries a second
 
-    def __init__(self, car=None, virtual=False, proto="6", csm_answer="OK", on_time=None, banner="ELM327 v1.5"):
+    def __init__(self, car=None, virtual=False, proto="6", csm_answer="OK", on_time=None, banner="ELM327 v1.5",
+                 ext=False):
         self.car = car or FakeCar()
+        self.ext = ext              # a 29-bit car: EXT_IDS on the bus, 18DAF110 headers on OBD replies
         self.virtual, self.proto, self.csm_answer, self.banner = virtual, proto, csm_answer, banner
         self.on_time = on_time      # called with the time on each read: scripts the car
         self.sent = []
@@ -96,12 +100,12 @@ class FakeElm:
             self._queue, self._last = 0.0, self.now()
             self._next = dict.fromkeys(PERIOD_S, self.now())
         elif cmd == "0100":
-            self._reply("SEARCHING...", "7E8064100BE3EB811")    # 05 and 0C listed
+            self._reply("SEARCHING...", f"{self._hdr()}064100BE3EB811")    # 05 and 0C listed
         elif cmd == "010C":
             v = self.car.rpm * 4
-            self._reply(f"7E804410C{v:04X}")
+            self._reply(f"{self._hdr()}04410C{v:04X}")
         elif cmd == "0105":
-            self._reply("7E803410583")
+            self._reply(f"{self._hdr()}03410583")
         elif cmd == "":
             self._monitoring = True     # a bare '\r' repeats the last command
         elif cmd.startswith("AT"):
@@ -109,14 +113,19 @@ class FakeElm:
         else:
             self._reply("NO DATA")
 
+    def _hdr(self):
+        return "18DAF110" if self.ext else "7E8"
+
     def _broadcast(self, now):
         for cid, period in PERIOD_S.items():
             while self._next[cid] <= now:
                 self._next[cid] += period
-                if cid & self._mask != self._filter:
+                wire = EXT_IDS[cid] if self.ext else cid
+                if wire & self._mask != self._filter:
                     continue
                 data = self.car.frame(cid)
-                self._out += f"{cid:03X}{data.hex().upper()}\r".encode()
+                self._out += f"{wire:08X}{data.hex().upper()}\r".encode() if self.ext else \
+                    f"{wire:03X}{data.hex().upper()}\r".encode()
                 self._queue += 1
         self._queue = max(0.0, self._queue - (now - self._last) * self.LINK_FPS)
         self._last = now

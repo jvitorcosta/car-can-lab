@@ -82,7 +82,7 @@ def test_probe_refuses_a_clone_that_rejects_silent_monitoring_and_never_monitors
     assert "ATMA\r" not in fake.sent
 
 
-@pytest.mark.parametrize("proto,why", [("7", "29-bit"), ("A9", "29-bit"), ("3", "not a CAN")])
+@pytest.mark.parametrize("proto,why", [("3", "not a CAN"), ("A2", "not a CAN")])
 def test_probe_names_unusable_buses(proto, why):
     fake, adapter = _fake(proto=proto)
     with pytest.raises(elm.Refused, match=why):
@@ -415,3 +415,103 @@ def test_ble_helpers():
     assert links.pick_characteristics([other, known]) == ("w1", "n1")
     assert links.pick_characteristics([other]) == ("w0", "n0")
     assert links.pick_characteristics([(0xFFE0, [("n", ["notify"])])]) == (None, None)
+
+
+# 29-bit CAN (ELM protocols 7 and 9): the Honda City and many newer cars. IDs are 8 hex digits.
+
+@pytest.mark.parametrize("line,want", [
+    ("18DAF11003410C1A", (0x18DAF110, bytes([3, 0x41, 0x0C, 0x1A]))),
+    ("18 DA F1 10 03 41", (0x18DAF110, bytes([3, 0x41]))),
+    ("18DAF110", (0x18DAF110, b"")),
+    ("18DAF110AABBCCDDEEFF0011", (0x18DAF110, bytes.fromhex("AABBCCDDEEFF0011"))),
+    ("1A6000400", None),                    # an 11-bit line on a 29-bit bus: odd length
+    ("3FFFFFFF00", None),                   # over 29 bits
+    ("18DAF110AABBCCDDEEFF001122", None),   # more than 8 data bytes
+    ("SEARCHING...", None),
+])
+def test_parse_frame_29_bit(line, want):
+    assert elm.parse_frame(line, ext=True) == want
+
+
+@pytest.mark.parametrize("proto", ["7", "A7", "9", "A9"])
+def test_probe_takes_a_29_bit_car(proto):
+    fake, adapter = _fake(proto=proto, ext=True)
+    adapter.probe()
+    assert adapter.ext and adapter.protocol == proto
+    assert fake.sent[-1] == "ATCSM1\r"          # silent monitoring is still the last thing set
+
+
+def test_an_11_bit_car_is_not_extended():
+    _, adapter = _fake()
+    adapter.probe()
+    assert not adapter.ext
+
+
+def test_monitor_hears_29_bit_ids():
+    fake, adapter = _fake(proto="7", ext=True)
+    adapter.probe()
+    adapter.set_window(0, 0)
+    frames, _ = _monitor(adapter, 0.3)
+    ids = {cid for _, cid, _ in frames}
+    assert fakeelm.EXT_IDS[fakeelm.ID_GEAR] in ids and all(cid > 0x7FF for cid in ids)
+    assert fake.sent[-4:-2] == ["ATCF00000000\r", "ATCM00000000\r"]   # then ATMA, the stop
+
+
+def test_read_obd_on_a_29_bit_car_opens_the_engines_replies():
+    fake, adapter = _fake(proto="7", ext=True)
+    adapter.probe()
+    fake.car.rpm = 812
+    assert adapter.read_obd() == {"rpm": 812, "coolant": 91}
+    assert fake.sent[-4:] == ["ATCF18DAF100\r", "ATCM1FFFFF00\r", "010C\r", "0105\r"]
+
+
+def test_sweep_plan_for_29_bit_ids():
+    p = sweep.Plan(bits=29)
+    assert len(p.windows) == 16 and p.current() == (0, 0x1E000000)
+    assert p.split() and p.windows[:2] == [(0, 0x1F000000), (0x01000000, 0x1F000000)]
+    p.only([0x18DAF110, 0x18DAF111, 0x18FF0000])
+    assert p.windows == [(0x18DAF110, 0x1FFFFFFC), (0x18FF0000, 0x1FFFFFFF)]   # 2 of a block of 4 share it
+    p.only([0x18FF0000])
+    assert not p.split()
+
+
+def test_recwriter_writes_29_bit_ids_and_windows(tmp_path):
+    t = [0.0]
+    path = tmp_path / "001.log"
+    rec = sniffer.RecWriter(str(path), 1, "ELM327 v2.2", "7", lambda: t[0], ext=True)
+    rec.window(0x18DAF100, 0x1FFFFF00)
+    t[0] = 0.5
+    rec.frame(0.5, 0x18DAF110, bytes([1, 2]))
+    rec.frame(0.6, 0x000001A0, bytes([3]))        # a low 29-bit ID keeps its 8 digits
+    rec.close()
+    text = path.read_text()
+    assert "S 0 window 18DAF100/1FFFFF00" in text and "F 500 18DAF110 01 02" in text
+    assert "F 600 000001A0 03" in text
+    r = recording.read(str(path))
+    assert r.skipped == 0 and r.ext
+    assert r.frames == [(500, 0x18DAF110, bytes([1, 2])), (600, 0x1A0, bytes([3]))]
+    assert r.windows == [(0, 0x18DAF100, 0x1FFFFF00)]
+
+
+def test_the_29_bit_demo_finds_the_gear_and_the_rpm(tmp_path):
+    path = sniffer.run_demo(str(tmp_path), virtual=True, say=lambda *_: None, ext=True)
+    rec = recording.read(path)
+    assert rec.skipped == 0 and rec.ext and len(rec.marks) == 6
+    for _, n in rec.marks:
+        top = analyze.suspects(rec, n)[0]
+        assert (top.id, top.byte) == (fakeelm.EXT_IDS[fakeelm.ID_GEAR], 2), f"mark {n}"
+    best = analyze.track(rec, "rpm")[0]
+    assert best.id == fakeelm.EXT_IDS[fakeelm.ID_RPM] and best.corr > 0.8
+    report = analyze.report(rec)
+    assert f"{fakeelm.EXT_IDS[fakeelm.ID_GEAR]:08X} byte 2" in report
+
+
+def test_the_29_bit_session_only_sends_what_the_gate_allows(tmp_path):
+    car = fakeelm.FakeCar()
+    fake = fakeelm.FakeElm(car, virtual=True, proto="7", ext=True)
+    adapter = elm.Adapter(fake, now=fake.now)
+    adapter.probe()
+    session = sniffer.Session(adapter, fake.now, say=lambda *_: None)
+    session.scan()
+    assert session.ids == set(fakeelm.EXT_IDS.values())
+    assert all(elm.allowed(c) for c in fake.sent)

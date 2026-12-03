@@ -1,4 +1,4 @@
-"""Talks to an ELM327 from a PC (spec 2026-10-30): the listen-only gate, the line and frame parsers
+"""Talks to an ELM327 from a PC (spec 2026-10-30; 29-bit CAN since 2026-12-03): the listen-only gate, the line and frame parsers
 and the blocking monitor. The firmware's src/util/obd, elmmon and monplan say the same in C++.
 
 Adapter.send is the only way to a link, and it goes through allowed(), so nothing that transmits a
@@ -10,8 +10,8 @@ import time
 _SETUP = {"ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATH1", "ATSP0", "ATRV", "ATI", "ATDPN", "ATMA",
           "ATCSM1", "ATSP6", "ATCRA", ""}
 _MODE01 = re.compile(r"01[0-9A-F]{2}")
-_FILTER = re.compile(r"ATC[FM][0-9A-F]{3}")
-_CRA = re.compile(r"ATCRA[0-9A-FX]{3}")
+_FILTER = re.compile(r"ATC[FM](?:[0-9A-F]{3}|[0-9A-F]{8})")       # 11-bit or 29-bit filter / mask
+_CRA = re.compile(r"ATCRA(?:[0-9A-FX]{3}|[0-9A-FX]{8})")
 _FRAME = re.compile(r"[0-9A-Fa-f]+")
 BANNER_REPLIES = ("ATZ\r", "ATI\r")   # the only commands answered with the "ELM327 ..." banner
 RESET_TRIES = 3
@@ -42,13 +42,21 @@ def allowed(cmd):
     return body in _SETUP or bool(_MODE01.fullmatch(body) or _FILTER.fullmatch(body) or _CRA.fullmatch(body))
 
 
-def parse_frame(line):
-    """(id, data) for a monitor line (ATH1 ATS0: "1A6000400") or with spaces; None for anything else."""
+def parse_frame(line, ext=False):
+    """(id, data) for a monitor line (ATH1 ATS0: "1A6000400") or with spaces; None for anything else.
+
+    ext: a 29-bit bus (ELM protocols 7 and 9), whose IDs are 8 hex digits ("18DAF110 03 41 0C")."""
     digits = line.replace(" ", "")
-    if len(digits) < 3 or len(digits) > 19 or (len(digits) - 3) % 2 or not _FRAME.fullmatch(digits):
+    width, top = (8, 0x1FFFFFFF) if ext else (3, 0x7FF)
+    if len(digits) < width or len(digits) > width + 16 or (len(digits) - width) % 2 or not _FRAME.fullmatch(digits):
         return None
-    cid = int(digits[:3], 16)
-    return None if cid > 0x7FF else (cid, bytes.fromhex(digits[3:]))
+    cid = int(digits[:width], 16)
+    return None if cid > top else (cid, bytes.fromhex(digits[width:]))
+
+
+def id_text(cid, ext):
+    """An ID as the adapter and the recordings write it: 3 hex digits, or 8 on a 29-bit bus."""
+    return f"{cid:08X}" if ext else f"{cid:03X}"
 
 
 class Lines:
@@ -115,6 +123,7 @@ class Adapter:
         self.name = ""
         self.protocol = ""
         self.coolant_pid = 0x67
+        self.ext = False        # a 29-bit bus (protocols 7 and 9): set by probe()
 
     def send(self, cmd):
         if not allowed(cmd):
@@ -180,10 +189,9 @@ class Adapter:
         self.coolant_pid = 0x05 if supports(reply, 0x05) else 0x67
         self.protocol = "".join(self.command("ATDPN\r")[:1]).strip()
         digit = self.protocol[-1:]
-        if digit in ("7", "9"):
-            raise Refused("29-bit CAN: not supported")
-        if digit not in ("6", "8"):
+        if digit not in ("6", "7", "8", "9"):
             raise Refused(f"not a CAN car? (protocol {self.protocol or 'unknown'})")
+        self.ext = digit in ("7", "9")
         self.name = "".join(self.command("ATI\r")[:1]).strip()
         self.require_silent()
 
@@ -194,7 +202,7 @@ class Adapter:
 
     def set_window(self, filt, mask):
         """Sets the receive filter. No OK may mean a stray '\\r' restarted a monitor: stop it and retry."""
-        cmds = (f"ATCF{filt:03X}\r", f"ATCM{mask:03X}\r")
+        cmds = (f"ATCF{id_text(filt, self.ext)}\r", f"ATCM{id_text(mask, self.ext)}\r")
         for _ in range(FILTER_TRIES):
             if all(any("OK" in line for line in self.command(c)) for c in cmds):
                 return
@@ -215,7 +223,7 @@ class Adapter:
                         return frames, overflowed
                     if "BUFFER FULL" in line:
                         overflowed = True       # the overflow raced the '\r': still an overflow
-                    f = parse_frame(line)
+                    f = parse_frame(line, self.ext)
                     if f:
                         frames.append((self._now(), f[0], f[1]))
             send = True
@@ -236,7 +244,7 @@ class Adapter:
                     raise Refused("adapter can't monitor (it refused ATMA)")
                 if line == ">":
                     return False            # the ELM stopped by itself
-                f = parse_frame(line)
+                f = parse_frame(line, self.ext)
                 if f:
                     yield self._now(), f[0], f[1]
         frames, overflowed = self._stop()
@@ -246,7 +254,8 @@ class Adapter:
     def read_obd(self):
         """{"rpm": value, "coolant": value}, whichever the car answered."""
         out = {}
-        self.set_window(0x7E8, 0x7F8)       # the window's filter would hide the engine's replies
+        # the window's filter would hide the engine's replies: 7E8-7EF, or 18DAF1xx on a 29-bit bus
+        self.set_window(*((0x18DAF100, 0x1FFFFF00) if self.ext else (0x7E8, 0x7F8)))
         rpm = pid_value(self.command("010C\r"), 0x0C)
         if rpm and len(rpm) >= 2:
             out["rpm"] = (rpm[0] * 256 + rpm[1]) / 4

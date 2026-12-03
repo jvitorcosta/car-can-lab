@@ -170,16 +170,18 @@ bool allowed(const char* cmd) {
                                         "ATI", "ATDPN", "ATMA", "ATCSM1", "ATSP6", "ATCRA", ""};
     for (const char* s : SETUP)
         if (strlen(s) == n && strncmp(cmd, s, n) == 0) return true;
-    // ATCF / ATCM + 3 hex digits (the 11-bit filter and mask), ATCRA + 3 of hex or X (a wildcard)
-    auto three = [cmd](size_t at, bool wild) {
-        for (size_t i = at; i < at + 3; ++i) {
+    // ATCF / ATCM + 3 hex digits (the 11-bit filter and mask) or 8 (29-bit), ATCRA + 3 or 8 of hex or X
+    // (a wildcard)
+    auto digits = [cmd](size_t at, size_t count, bool wild) {
+        for (size_t i = at; i < at + count; ++i) {
             const char c = cmd[i];
             if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (wild && c == 'X'))) return false;
         }
         return true;
     };
-    if (n == 7 && (strncmp(cmd, "ATCF", 4) == 0 || strncmp(cmd, "ATCM", 4) == 0)) return three(4, false);
-    if (n == 8 && strncmp(cmd, "ATCRA", 5) == 0) return three(5, true);
+    if ((n == 7 || n == 12) && (strncmp(cmd, "ATCF", 4) == 0 || strncmp(cmd, "ATCM", 4) == 0))
+        return digits(4, n - 4, false);
+    if ((n == 8 || n == 13) && strncmp(cmd, "ATCRA", 5) == 0) return digits(5, n - 5, true);
     return false;
 }
 

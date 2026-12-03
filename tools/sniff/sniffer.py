@@ -25,7 +25,8 @@ DEMO_STEPS = ((10.0, "R"), (15.0, "N"), (20.0, "D"), (25.0, "N"), (30.0, "R"), (
 class RecWriter:
     """The recording format of src/util/reclog.h; an ID writes when its data changes."""
 
-    def __init__(self, path, number, adapter, proto, now):
+    def __init__(self, path, number, adapter, proto, now, ext=False):
+        self.ext = ext
         self._f = open(path, "w", encoding="utf-8", newline="\n")
         self._now, self._t0 = now, now()
         self._last = {}
@@ -44,7 +45,7 @@ class RecWriter:
     def frame(self, t, cid, data):
         if self._last.get(cid) != data:
             self._last[cid] = data
-            self._line(" ".join([f"F {self._ms(t)} {cid:03X}"] + [f"{b:02X}" for b in data]))
+            self._line(" ".join([f"F {self._ms(t)} {elm.id_text(cid, self.ext)}"] + [f"{b:02X}" for b in data]))
 
     def mark(self):
         self.marks += 1
@@ -57,6 +58,9 @@ class RecWriter:
     def state(self, text):
         self._line(f"S {self._ms()} {text}")
 
+    def window(self, filt, mask):
+        self.state(f"window {elm.id_text(filt, self.ext)}/{elm.id_text(mask, self.ext)}")
+
     def close(self):
         self.state("end")
         self._f.close()
@@ -67,7 +71,7 @@ class Session:
 
     def __init__(self, adapter, now, say=print):
         self.adapter, self.now, self.say = adapter, now, say
-        self.plan = sweep.Plan()
+        self.plan = sweep.Plan(29 if adapter.ext else 11)
         self.ids = set()
         self.frames = 0
 
@@ -76,7 +80,7 @@ class Session:
         filt, mask = self.plan.current()
         self.adapter.set_window(filt, mask)
         if rec:
-            rec.state(f"window {filt:03X}/{mask:03X}")
+            rec.window(filt, mask)
         gen = self.adapter.monitor(dwell)
         while True:
             try:
@@ -181,19 +185,19 @@ def demo_script(car, rec_holder, start_at, now):
     return on_time
 
 
-def run_demo(folder, virtual=False, say=print):
-    """A scripted session on the fake car; returns the recording's path."""
+def run_demo(folder, virtual=False, say=print, ext=False):
+    """A scripted session on the fake car (ext: a 29-bit one); returns the recording's path."""
     car = fakeelm.FakeCar()
     holder = [None]
     started = [0.0]
-    fake = fakeelm.FakeElm(car, virtual=virtual)
+    fake = fakeelm.FakeElm(car, virtual=virtual, proto="7" if ext else "6", ext=ext)
     fake.on_time = demo_script(car, holder, lambda: started[0], fake.now)
     adapter = elm.Adapter(fake, now=fake.now)
     adapter.probe()
     session = Session(adapter, fake.now, say)
     session.scan()
     path, n = next_path(folder)
-    rec = RecWriter(path, n, adapter.name + " (simulated)", adapter.protocol, fake.now)
+    rec = RecWriter(path, n, adapter.name + " (simulated)", adapter.protocol, fake.now, adapter.ext)
     say(f"recording {DEMO_S:.0f} s of a scripted session into {path}")
     started[0] = fake.now()
     holder[0] = rec
@@ -212,7 +216,7 @@ def run_live(adapter, link, folder):
         print("nothing heard: the OBD port may sit behind a gateway. See docs/sessions.md.")
         return 1
     path, n = next_path(folder)
-    rec = RecWriter(path, n, adapter.name, adapter.protocol, now)
+    rec = RecWriter(path, n, adapter.name, adapter.protocol, now, adapter.ext)
     done = threading.Event()
 
     def keys():
@@ -241,13 +245,14 @@ def main(argv=None):
     how.add_argument("--simulate", action="store_true", help="a scripted session on a simulated car")
     how.add_argument("--port", help="serial port: COM5, /dev/ttyUSB0, /dev/rfcomm0")
     how.add_argument("--ble", action="store_true", help="find a BLE adapter")
+    ap.add_argument("--ext", action="store_true", help="with --simulate: a 29-bit car (like the Honda City)")
     ap.add_argument("--baud", type=int, help="serial speed (default: tries the usual ones)")
     ap.add_argument("--address", help="BLE address, instead of scanning")
     ap.add_argument("--out", default="recordings", help="folder for recordings (default: recordings)")
     args = ap.parse_args(argv)
     try:
         if args.simulate:
-            print(f"done: python -m tools.sniff.analyze {run_demo(args.out)}")
+            print(f"done: python -m tools.sniff.analyze {run_demo(args.out, ext=args.ext)}")
             return 0
         if args.port:
             adapter, link = open_serial(args.port, args.baud)

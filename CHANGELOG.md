@@ -13,6 +13,8 @@ Nothing here has run on a real adapter or car yet: everything is tested on the P
 - 29-bit CAN in the PC tools (ELM protocols 7 and 9, like the Honda City): the sweep, the recordings
   (8-digit IDs), the analyzer, `candump2rec` and `--simulate --ext`. The gate takes 8-digit
   receive filters (`ATCF` / `ATCM` / `ATCRA`); nothing that transmits.
+- One command line, `python -m tools.sniff` (Typer + Rich): `check`, `sniff`, `analyze` (tables)
+  and `convert`. The adapter check now takes a 29-bit car too.
 - MIT licence, contribution and safety guides, CI and issue templates.
 
 ### Changed

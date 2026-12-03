@@ -42,7 +42,8 @@ def check(adapter):
     answer = adapter.command("ATCSM1\r")
     r.silent_answer = " ".join(answer) or "nothing"
     r.silent = any("OK" in line for line in answer)
-    if r.silent and r.car and r.protocol[-1:] in ("6", "8"):
+    if r.silent and r.car and r.protocol[-1:] in ("6", "7", "8", "9"):
+        adapter.ext = r.protocol[-1:] in ("7", "9")     # 29-bit IDs (the Honda City)
         ids = set()
         adapter.set_window(0, 0)
         t0 = adapter.now()
@@ -61,9 +62,7 @@ def verdict(r):
         return f"NOT USABLE: it can't monitor silently (ATCSM1 answered {r.silent_answer})"
     if not r.car:
         return "PROMISING: it accepts silent monitoring. Try again in the car, engine running"
-    if r.protocol[-1:] in ("7", "9"):
-        return "NOT USABLE ON THIS CAR: 29-bit CAN isn't supported"
-    if r.protocol[-1:] not in ("6", "8"):
+    if r.protocol[-1:] not in ("6", "7", "8", "9"):
         return f"NOT USABLE ON THIS CAR: not CAN (protocol {r.protocol or 'unknown'})"
     if not r.frames:
         return "NOTHING HEARD: it monitors, but no frames came. A gateway, or a clone that ignores ATMA"

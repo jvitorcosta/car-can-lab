@@ -56,9 +56,15 @@ Before a session, read [SECURITY.md](SECURITY.md): parked, outdoors, on a car yo
 
 ```bash
 pip install -r requirements.txt
-python -m tools.sniff.adaptercheck --port COM5     # can this adapter do it?
-python -m tools.sniff.sniffer --port COM5          # or --ble, or /dev/ttyUSB0
+python -m tools.sniff check --port COM5            # can this adapter do it? (or --ble for the Vgate)
+python -m tools.sniff sniff --port COM5            # or --ble, or /dev/ttyUSB0
+python -m tools.sniff analyze recordings/001.log   # the bytes that changed at each MARK, as tables
 ```
+
+`python -m tools.sniff` is one command line (built on [Typer](https://typer.tiangolo.com) and
+[Rich](https://rich.readthedocs.io)) with `check`, `sniff`, `analyze` and `convert`; `--help` on
+any of them lists its options. The single-file modules (`tools.sniff.sniffer` and the rest) still
+work without installing anything.
 
 It sweeps the bus once to learn which IDs the car sends, then records them. Press Enter for a MARK
 and `q` then Enter to stop. [docs/sessions.md](docs/sessions.md) walks through a session.
@@ -162,11 +168,11 @@ which git ignores: raw recordings are never committed.
 
 ## Analyzing
 
-    python -m tools.sniff.analyze recordings/003.log
-    python -m tools.sniff.candump2rec candump-icsim.log > recordings/icsim.log
+    python -m tools.sniff analyze recordings/003.log
+    python -m tools.sniff convert candump-icsim.log --out recordings/icsim.log
 
-The output is plain text: per MARK, the bytes that changed right after it and were quiet before
-(counters and checksums are left out as noise), then the bytes and 16-bit pairs that track each
+The output is one table per MARK (`tools.sniff.analyze` prints the same as plain text): the bytes
+that changed right after it and were quiet before (counters and checksums are left out as noise), then the bytes and 16-bit pairs that track each
 OBD value best.
 
 ## Tests

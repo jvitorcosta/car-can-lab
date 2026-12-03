@@ -1,3 +1,6 @@
 # Only for talking to an adapter from the PC. The analyzer, the converter and --simulate need nothing.
 pyserial>=3.5
 bleak>=0.22
+# The command line, python -m tools.sniff: commands and help (Typer), colours and tables (Rich).
+typer>=0.12
+rich>=13

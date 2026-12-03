@@ -206,14 +206,14 @@ def run_demo(folder, virtual=False, say=print, ext=False):
     return path
 
 
-def run_live(adapter, link, folder):
+def run_live(adapter, link, folder, say=print):
     now = time.perf_counter     # time.monotonic ticks every ~15 ms on Windows
     adapter.probe()
-    print(f"{adapter.name}, protocol {adapter.protocol}: silent monitoring on")
-    session = Session(adapter, now)
+    say(f"{adapter.name}, protocol {adapter.protocol}: silent monitoring on")
+    session = Session(adapter, now, say)
     session.scan()
     if not session.ids:
-        print("nothing heard: the OBD port may sit behind a gateway. See docs/sessions.md.")
+        say("nothing heard: the OBD port may sit behind a gateway. See docs/sessions.md.")
         return 1
     path, n = next_path(folder)
     rec = RecWriter(path, n, adapter.name, adapter.protocol, now, adapter.ext)
@@ -223,11 +223,11 @@ def run_live(adapter, link, folder):
         for line in sys.stdin:
             if line.strip().lower() == "q":
                 break
-            print(f"MARK {rec.mark()}")
+            say(f"MARK {rec.mark()}")
         done.set()
 
     threading.Thread(target=keys, daemon=True).start()
-    print(f"recording into {path}. Enter = MARK, q then Enter = stop.")
+    say(f"recording into {path}. Enter = MARK, q then Enter = stop.")
     try:
         session.record(rec, done.is_set)
     except KeyboardInterrupt:
@@ -235,7 +235,7 @@ def run_live(adapter, link, folder):
     finally:
         rec.close()
         link.close()
-    print(f"done: python -m tools.sniff.analyze {path}")
+    say(f"done: python -m tools.sniff analyze {path}")
     return 0
 
 
